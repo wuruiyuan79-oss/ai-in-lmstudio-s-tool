@@ -92,8 +92,8 @@ python -m venv .venv
 | 变量 | 作用 |
 | --- | --- |
 | `COMPUTER_MCP_DISABLED_TOOLS` | 逗号分隔的工具名；从工具列表隐藏指定工具。推荐值为 `run_powershell,read_file,write_file,list_directory`；不设置时全部工具可用。 |
-| `COMPUTER_MCP_HEADLESS` | 设为 `1`/`true`/`yes` 时浏览器无界面运行。 |
-| `COMPUTER_MCP_BROWSER_PROFILE` | 覆盖浏览器配置目录，默认 `computer-control/browser-profile`。 |
+| `COMPUTER_MCP_HEADLESS` | 设为 `1`/`true`/`yes` 时受控浏览器无界面运行。 |
+| `COMPUTER_MCP_BROWSER_PROFILE` | 覆盖受控浏览器的配置目录，默认 `computer-control/browser-profile`。 |
 | `COMPUTER_MCP_CDP_URL` | `browser_attach` 未传 `cdp_url` 时的默认 CDP 地址；默认 `http://127.0.0.1:9222`。 |
 | `PYTHONUTF8` / `PYTHONIOENCODING` | 建议设为 `1` / `utf-8`，保证中文输出正常。 |
 
