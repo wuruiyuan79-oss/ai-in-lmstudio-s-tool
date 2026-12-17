@@ -4,6 +4,8 @@
 
 它不是 `computer-control` 的一部分，也不启动浏览器；它只负责通过 CDP 接入预先打开的浏览器，并提供页面操作工具。`computer-control` 中原有的浏览器控制组件仍保留，用于控制由 `computer-control` 自己启动的独立浏览器。
 
+本服务用于解决上一版本中本地 AI 无法获知 Edge 调试端口（9223）的问题：固定端口映射写入 MCP `instructions` 和工具描述，`browser_takeover_attach` 通过 `browser` 名称选择浏览器，`browser_takeover_ports` 可查询两个端点。相对上一版本的完整改动见根目录 [README](../README.md) 的“版本更新”一节。
+
 ## 固定调试端口
 
 | 浏览器 | 调试端口 | CDP 地址 |

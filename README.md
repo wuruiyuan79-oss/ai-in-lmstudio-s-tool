@@ -17,6 +17,8 @@
 
 本仓库不包含模型权重，也不是 LM Studio 官方项目。
 
+> **最新版本更新（2026-12-17）**：修复了本地 AI 无法获知 Edge 调试端口（9223）、无法接入提前打开浏览器的问题。预打开浏览器接管已从 `computer-control` 独立为 `browser-takeover`；完整的修复说明和相对上一版本的改动见文末“版本更新”。
+
 ## 简介
 
 ### workspace-guard 插件
@@ -440,9 +442,48 @@ foreach ($item in $items) {
 
 Windows PowerShell 5.1 的 `Get-Content` 默认按本地 ANSI 编码读取；工作区文件是 UTF-8 时使用 `Get-Content -Encoding UTF8`。
 
-## 变更记录
+## 版本更新
+
+### 2026-12-17（当前版本）— 修复调试端口识别并拆分 browser-takeover
+
+**修复的问题**
+
+- 上一版本中，预打开浏览器接管由 `computer-control` 的 `browser_attach` 提供。该工具描述只给出默认端点 `http://127.0.0.1:9222`，没有告诉模型 Edge 的固定端口是 `9223`；模型只能依据工具定义选择连接地址，因此无法自行接入 Edge，只能接入 Chrome。
+- 与预打开浏览器相关的工具都混在 `computer-control` 中，没有独立的端口映射和 MCP 服务说明。
+
+**修复方式**
+
+- 将“接入提前打开的浏览器”及对应的页面操作拆分为独立 MCP 服务 `browser-takeover`，与 `computer-control` 分开注册和运行。
+- 固定端口映射：Chrome `9222`，Edge `9223`。
+- 把端口信息写入模型在会话开始就能读取的工具定义：
+  - MCP 服务器的 `instructions`；
+  - `browser_takeover_ports` 和 `browser_takeover_attach` 的工具描述；
+  - 工具结果和连接错误信息。
+- `browser_takeover_attach` 接受 `browser="chrome"` 或 `"edge"`，服务内部映射到对应固定端口，模型不需要猜端口或手填 `cdp_url`。
+- 新增 `browser_takeover_ports` 工具，可检查两个端点是否已开启并返回当前接入状态。
+- 调试浏览器启动器按浏览器设置不同默认端口：Chrome `9222`，Edge `9223`。
+
+**相对上一版本的改动**
+
+- 新增 `browser-takeover/` 组件：独立 Python MCP 服务、独立 `.venv`、`requirements.txt`、`mcp.json.example` 和 12 个 `browser_takeover_*` 工具。
+- `computer-control` 工具数由 23 调整为 21：
+  - 移除 `browser_attach`、`browser_pages` 及 CDP 接入模式；
+  - **保留浏览器控制组件**：`browser_open`、`browser_snapshot`、`browser_click`、`browser_fill`、`browser_select`、`browser_press`、`browser_back`、`browser_screenshot`、`browser_close`，继续控制由它自己启动的独立浏览器；
+  - 桌面工具 8 个、文件/Shell 工具 4 个（当前仍隐藏）。
+- 调试浏览器启动器 `start-debug-browser.ps1` / `.cmd` 从 `computer-control/` 移到 `browser-takeover/`。
+- `mcp.json` 由只注册 `computer-control`，变为同时注册 `computer-control` 和 `browser-takeover`。
+- 桌面快捷方式“启动调试Chrome (AI接管 9222)”和“启动调试Edge (AI接管 9223)”改为指向 `browser-takeover/start-debug-browser.cmd`，端口保持不变。
+- README、组件文档、MCP 示例和 `.gitignore` 同步更新。
+- 旧的 `browser_attach` / `browser_pages` 不再提供；预打开浏览器改用 `browser_takeover_*` 工具。
+
+**升级注意**
+
+- 重启 LM Studio（或重新加载 MCP 配置），并在聊天的 **Integrations** 中启用 `browser-takeover`。
+- 如果旧聊天仍缓存 `browser_attach` 等旧工具，请开新聊天或停用再启用对应集成。
+- `browser-takeover` 是独立的 MCP 服务，原有 `mcp/computer-control:*` 跳过确认规则不会覆盖它；其工具默认仍会走确认流程。
+
+### 历史记录
 
 - 2026-12-17：仓库加入 `workspace-guard` 原生插件和 `computer-control` MCP 服务，并补充简介与安装文档。
 - 2026-12-17：新增 `browser_attach`、`browser_pages` 和调试浏览器启动器，可通过 CDP 接入以远程调试端口启动的 Chrome/Edge。
 - 2026-12-17：补充“先启动浏览器，再让本地 AI 接管”的推荐流程，以及在桌面创建 Chrome/Edge 调试启动快捷方式的步骤。
-- 2026-12-17：将预打开浏览器接管拆分到独立的 `browser-takeover` MCP 服务；固定端口 Chrome 9222 / Edge 9223 写入 MCP instructions 和工具描述。`computer-control` 继续保留自己的浏览器控制组件（21 个工具）。
