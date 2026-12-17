@@ -186,29 +186,112 @@ py -3 -m venv .venv
 - 保存后在 LM Studio 聊天中打开 **Integrations**，启用 `computer-control`。如果列表中没有，重启一次 LM Studio。
 - 首次调用浏览器工具时，会在 `computer-control/browser-profile` 创建独立浏览器配置目录。
 
-### 3. 控制已经打开的标签页（CDP 接入，可选）
+### 3. 先启动浏览器，再让本地 AI 接管（推荐）
 
-普通方式启动的 Chrome/Edge 没有开启远程调试端口，不能直接接入。需要先以调试模式启动浏览器；Chrome 136 及以上版本要求同时使用非默认的 `--user-data-dir`。
+这种方式适合需要保留登录态、先整理好标签页后再让模型操作的情况。推荐使用不同端口，使 Chrome 和 Edge 可以同时保持调试模式：
 
-在 `computer-control` 目录运行启动器（会使用独立配置目录，首次需要在该浏览器中登录）：
+| 浏览器 | 调试端口 | 启动器命令 | 模型接入 |
+| --- | --- | --- | --- |
+| Chrome | 9222 | `start-debug-browser.cmd -Browser Chrome -Port 9222` | `browser_attach()`（默认 9222） |
+| Edge | 9223 | `start-debug-browser.cmd -Browser Edge -Port 9223` | `browser_attach(cdp_url="http://127.0.0.1:9223")` |
+
+如果一次只使用一个浏览器，也可以都用 9222。普通方式启动的 Chrome/Edge 没有监听远程调试端口，不能被模型接入；Chrome 136 及以上还要求 `--remote-debugging-port` 与非默认的 `--user-data-dir` 一起使用，启动器已经处理了这两点。
+
+#### 3.1 启动调试浏览器
+
+在 `computer-control` 目录执行：
 
 ```powershell
 cd computer-control
 .\start-debug-browser.cmd -Browser Chrome -Port 9222
+# 或
+.\start-debug-browser.cmd -Browser Edge -Port 9223
 ```
 
-使用 Edge 时将 `-Browser` 改为 `Edge`。默认配置目录位于 `%LOCALAPPDATA%\LMStudioMCP\debug-browser-profiles\Chrome`（Edge 对应 `Edge` 目录）；也可以用 `-ProfileDir` 指定路径。启动后在浏览器中打开想交给模型操作的标签页。
+在打开的浏览器窗口中按需登录，然后打开要交给模型操作的标签页。调试配置目录独立于日常浏览器：
 
-然后在 LM Studio 中让模型调用：
+- Chrome：`%LOCALAPPDATA%\LMStudioMCP\debug-browser-profiles\Chrome`
+- Edge：`%LOCALAPPDATA%\LMStudioMCP\debug-browser-profiles\Edge`
 
-- `browser_attach(cdp_url="http://127.0.0.1:9222")`：接入调试浏览器、选择第一个标签页，并返回标签列表；
-- `browser_pages()`：查看所有标签页及其编号；
-- `browser_attach(cdp_url="http://127.0.0.1:9222", page_index=N)`：切换到编号 N 的标签页；
-- 接入后继续使用 `browser_snapshot`、`browser_click`、`browser_fill` 等工具。
+首次使用需要在调试窗口中登录；登录状态会在下次启动时保留。也可以用 `-ProfileDir` 指定其他目录。启动器默认端口是 9222；上面的 Edge 端口只是同时运行时的推荐值。
 
-`browser_close` 在接入模式下只断开连接，不会关闭调试浏览器或标签页；需要重新接入时再次调用 `browser_attach`。接入期间 `browser_open(url, new_tab=True)` 会在同一个浏览器中新建标签页。
+#### 3.2 让本地 AI 接管
 
-> 远程调试端口提供完整的浏览器控制入口。请保持在本地使用，不要把端口暴露到网络，用完后关闭调试浏览器。直接运行 `.ps1` 可能需要 `-ExecutionPolicy Bypass`；`.cmd` 启动器已代为处理。
+先确认当前 LM Studio 聊天已启用 `computer-control`；如果刚更新过代码但看不到新工具，重启 LM Studio，或在 Integrations 中停用再启用该集成。然后让模型执行：
+
+1. 接入浏览器。
+   - Chrome：`browser_attach()` 或 `browser_attach(cdp_url="http://127.0.0.1:9222")`
+   - Edge：`browser_attach(cdp_url="http://127.0.0.1:9223")`
+2. 调用 `browser_pages()` 查看打开标签页的编号、标题和 URL。
+3. 需要切换标签页时调用 `browser_attach(page_index=N)`；`page_index` 从 0 开始。
+4. 之后继续使用 `browser_snapshot`、`browser_click`、`browser_fill`、`browser_open` 等工具操作当前标签页。
+
+也可以直接对模型说：“接入我的调试浏览器，并列出标签页。”如果使用 Edge，请同时说明端口 9223。
+
+接入模式下的 `browser_close` 只断开连接，不会关闭浏览器或标签页；要关闭浏览器请直接关闭调试窗口。
+
+#### 3.3 在桌面创建启动调试浏览器的快捷方式（推荐）
+
+如果经常使用，可以创建两个桌面快捷方式，分别启动 Chrome（9222）和 Edge（9223）。快捷方式应指向 `start-debug-browser.cmd`，不要直接指向浏览器 exe；直接指向 exe 不会带上远程调试参数。
+
+**操作步骤：**
+
+1. 打开 PowerShell。
+2. 把下面 `$repo` 的值改为本仓库的实际路径。
+3. 粘贴并运行脚本，桌面会生成两个快捷方式。
+4. 双击快捷方式启动调试浏览器；首次打开后在其中登录目标网站。
+
+```powershell
+$repo = "C:\path\to\ai-in-lmstudio-s-tool"
+$launcher = Join-Path $repo "computer-control\start-debug-browser.cmd"
+$workdir = Split-Path $launcher
+$desktop = [Environment]::GetFolderPath("Desktop")
+$shell = New-Object -ComObject WScript.Shell
+
+if (-not (Test-Path -LiteralPath $launcher)) {
+    throw "找不到启动器：$launcher。请检查 $repo 是否指向仓库根目录。"
+}
+
+function Find-BrowserIcon([string[]]$candidates) {
+    $candidates | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -First 1
+}
+
+$chromeIcon = Find-BrowserIcon @(
+    "$env:ProgramFiles\Google\Chrome\Application\chrome.exe",
+    "${env:ProgramFiles(x86)}\Google\Chrome\Application\chrome.exe",
+    "$env:LOCALAPPDATA\Google\Chrome\Application\chrome.exe"
+)
+$edgeIcon = Find-BrowserIcon @(
+    "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe",
+    "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe",
+    "$env:LOCALAPPDATA\Microsoft\Edge\Application\msedge.exe"
+)
+
+$items = @(
+    @{ Name = "启动调试Chrome (AI接管 9222).lnk"; Browser = "Chrome"; Port = 9222; Icon = $chromeIcon },
+    @{ Name = "启动调试Edge (AI接管 9223).lnk"; Browser = "Edge"; Port = 9223; Icon = $edgeIcon }
+)
+
+foreach ($item in $items) {
+    $lnk = Join-Path $desktop $item.Name
+    $sc = $shell.CreateShortcut($lnk)
+    $sc.TargetPath = $launcher
+    $sc.Arguments = "-Browser $($item.Browser) -Port $($item.Port)"
+    $sc.WorkingDirectory = $workdir
+    if ($item.Icon) { $sc.IconLocation = "$($item.Icon),0" }
+    $sc.Description = "启动 AI 接管的调试浏览器（端口 $($item.Port)）"
+    $sc.Save()
+}
+```
+
+运行后桌面上应出现：
+
+- `启动调试Chrome (AI接管 9222).lnk`
+- `启动调试Edge (AI接管 9223).lnk`
+
+双击快捷方式时可能会短暂出现一个命令行窗口用于启动浏览器，随后自动关闭。若快捷方式无效，检查 `$repo` 是否指向包含 `computer-control\start-debug-browser.cmd` 的仓库目录。
+
+> 远程调试端口提供完整的浏览器控制入口。请保持在本地使用，不要把端口暴露到网络，用完后关闭调试浏览器。直接运行 `.ps1` 可能需要 `-ExecutionPolicy Bypass`，`.cmd` 启动器已代为处理。
 
 ### 4. 使用
 
@@ -272,3 +355,4 @@ Windows PowerShell 5.1 的 `Get-Content` 默认按本地 ANSI 编码读取；工
 
 - 2026-12-17：仓库加入 `workspace-guard` 原生插件和 `computer-control` MCP 服务，并补充简介与安装文档。
 - 2026-12-17：新增 `browser_attach`、`browser_pages` 和调试浏览器启动器，可通过 CDP 接入以远程调试端口启动的 Chrome/Edge。
+- 2026-12-17：补充“先启动浏览器，再让本地 AI 接管”的推荐流程，以及在桌面创建 Chrome/Edge 调试启动快捷方式的步骤。
