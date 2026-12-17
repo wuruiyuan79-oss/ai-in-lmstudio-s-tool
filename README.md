@@ -5,7 +5,7 @@
 | 组件 | 类型 | 主要能力 |
 | --- | --- | --- |
 | [`workspace-guard`](workspace-guard/) | LM Studio 原生插件 | 工作区受限的文件读写与 PowerShell 工具；工作区在 LM Studio 聊天右侧 **Integrations** 面板中配置 |
-| [`computer-control`](computer-control/) | MCP 服务（Python） | 桌面控制、截图、鼠标键盘和受控 Chrome/Edge 浏览器自动化；可选的文件/Shell 工具 |
+| [`computer-control`](computer-control/) | MCP 服务（Python） | 桌面控制、截图、鼠标键盘、浏览器自动化，以及通过 CDP 接入已有调试浏览器；可选的文件/Shell 工具 |
 
 - `workspace-guard` 适合限制模型可以读写、执行命令的范围。
 - `computer-control` 适合让模型操作桌面和浏览器。
@@ -41,20 +41,21 @@
 
 ### computer-control MCP 服务
 
-一个通过 stdio 连接的 Python MCP 服务，让 LM Studio 中的模型操作真实 Windows 桌面和浏览器。实现 21 个工具：
+一个通过 stdio 连接的 Python MCP 服务，让 LM Studio 中的模型操作真实 Windows 桌面和浏览器。实现 23 个工具：
 
 | 类别 | 工具 |
 | --- | --- |
 | 系统 / 桌面（8） | `list_windows`、`activate_window`、`screenshot`、`mouse_move`、`mouse_click`、`mouse_scroll`、`type_text`、`press_key` |
-| 浏览器（9） | `browser_open`、`browser_snapshot`、`browser_click`、`browser_fill`、`browser_select`、`browser_press`、`browser_back`、`browser_screenshot`、`browser_close` |
+| 浏览器（11） | `browser_attach`、`browser_pages`、`browser_open`、`browser_snapshot`、`browser_click`、`browser_fill`、`browser_select`、`browser_press`、`browser_back`、`browser_screenshot`、`browser_close` |
 | 文件 / Shell（4，默认建议隐藏） | `run_powershell`、`read_file`、`write_file`、`list_directory` |
 
 特点：
 
 - 桌面工具基于 `pyautogui` / `Pillow`，浏览器工具基于 Playwright 启动系统中已安装的 Chrome，找不到 Chrome 时回退 Edge。
-- 浏览器使用独立持久化配置目录 `computer-control/browser-profile`，不共用日常 Chrome 配置。
+- 除了启动独立的受控浏览器，还可以用 `browser_attach` 通过 CDP 接入已经以远程调试端口启动的 Chrome/Edge；`browser_pages` 可以列出这些标签页。普通方式启动、没有远程调试端口的浏览器不能直接接入。
+- 受控浏览器使用独立持久化配置目录 `computer-control/browser-profile`，不共用日常 Chrome 配置；调试浏览器默认使用另一个独立配置目录。
 - 文件/Shell 工具拥有当前 Windows 用户的权限；推荐在同时使用 `workspace-guard` 时通过 `COMPUTER_MCP_DISABLED_TOOLS` 隐藏这 4 个工具，避免绕过工作区限制。
-- 可选：`COMPUTER_MCP_HEADLESS=1` 让浏览器无界面运行；`COMPUTER_MCP_BROWSER_PROFILE` 指定浏览器配置目录。
+- 可选：`COMPUTER_MCP_HEADLESS=1` 让受控浏览器无界面运行；`COMPUTER_MCP_BROWSER_PROFILE` 指定受控浏览器配置目录；`COMPUTER_MCP_CDP_URL` 指定 `browser_attach` 的默认 CDP 地址。
 - 使用浏览器工具前，系统中需要有可用的 Chrome 或 Edge；不需要额外执行 `playwright install`。
 
 > `computer-control` 的桌面和浏览器工具会操作整台电脑，且浏览器可以打开本地 `file://` 路径，因此不属于工作区边界。请只对可信的提示、模型和工具调用授权。
@@ -90,6 +91,8 @@ ai-in-lmstudio-s-tool/
     ├── computer_mcp.py
     ├── requirements.txt
     ├── mcp.json.example
+    ├── start-debug-browser.ps1
+    ├── start-debug-browser.cmd
     └── README.md
 ```
 
@@ -183,13 +186,38 @@ py -3 -m venv .venv
 - 保存后在 LM Studio 聊天中打开 **Integrations**，启用 `computer-control`。如果列表中没有，重启一次 LM Studio。
 - 首次调用浏览器工具时，会在 `computer-control/browser-profile` 创建独立浏览器配置目录。
 
-### 3. 使用
+### 3. 控制已经打开的标签页（CDP 接入，可选）
+
+普通方式启动的 Chrome/Edge 没有开启远程调试端口，不能直接接入。需要先以调试模式启动浏览器；Chrome 136 及以上版本要求同时使用非默认的 `--user-data-dir`。
+
+在 `computer-control` 目录运行启动器（会使用独立配置目录，首次需要在该浏览器中登录）：
+
+```powershell
+cd computer-control
+.\start-debug-browser.cmd -Browser Chrome -Port 9222
+```
+
+使用 Edge 时将 `-Browser` 改为 `Edge`。默认配置目录位于 `%LOCALAPPDATA%\LMStudioMCP\debug-browser-profiles\Chrome`（Edge 对应 `Edge` 目录）；也可以用 `-ProfileDir` 指定路径。启动后在浏览器中打开想交给模型操作的标签页。
+
+然后在 LM Studio 中让模型调用：
+
+- `browser_attach(cdp_url="http://127.0.0.1:9222")`：接入调试浏览器、选择第一个标签页，并返回标签列表；
+- `browser_pages()`：查看所有标签页及其编号；
+- `browser_attach(cdp_url="http://127.0.0.1:9222", page_index=N)`：切换到编号 N 的标签页；
+- 接入后继续使用 `browser_snapshot`、`browser_click`、`browser_fill` 等工具。
+
+`browser_close` 在接入模式下只断开连接，不会关闭调试浏览器或标签页；需要重新接入时再次调用 `browser_attach`。接入期间 `browser_open(url, new_tab=True)` 会在同一个浏览器中新建标签页。
+
+> 远程调试端口提供完整的浏览器控制入口。请保持在本地使用，不要把端口暴露到网络，用完后关闭调试浏览器。直接运行 `.ps1` 可能需要 `-ExecutionPolicy Bypass`；`.cmd` 启动器已代为处理。
+
+### 4. 使用
 
 在 LM Studio 聊天中启用需要的 Integrations 后，让模型使用对应工具即可。例如：
 
 - 文件/命令：`workspace_list_directory`、`workspace_read_file`、`workspace_write_file`、`workspace_run_powershell`
 - 桌面：`list_windows`、`screenshot`、`mouse_click`、`press_key`
-- 浏览器：`browser_open`、`browser_snapshot`，再用编号调用 `browser_click` / `browser_fill` / `browser_select`
+- 浏览器（受控窗口）：`browser_open`、`browser_snapshot`，再用编号调用 `browser_click` / `browser_fill` / `browser_select`
+- 浏览器（已有调试窗口）：`browser_attach`、`browser_pages`，再用同样的 snapshot 和编号工具
 
 桌面和浏览器工具会操作真实鼠标、键盘、窗口和浏览器；执行前建议确认当前窗口，并优先使用小步骤操作。
 
@@ -204,6 +232,7 @@ py -3 -m venv .venv
    - 在 Windows Sandbox、独立 Windows 用户、虚拟机或容器中运行 LM Studio。
 5. 模型调用工具前默认需要在 LM Studio 中确认；高风险工具不要设置成“始终允许”。
 6. 不要把 LM Studio 的本地 API 端口暴露到不可信网络。
+7. 以 `--remote-debugging-port` 启动的浏览器提供完整的标签页和登录态控制能力。只在本机使用，用完后关闭调试浏览器，不要把调试端口暴露到网络。
 
 ## 常见问题
 
@@ -231,6 +260,10 @@ py -3 -m venv .venv
 
 安装 Chrome 或 Edge，重启 LM Studio 后再调用浏览器工具；也可以检查 `COMPUTER_MCP_BROWSER_PROFILE` 指向的目录是否可写。
 
+**`browser_attach` 连接失败？**
+
+确认已经通过 `start-debug-browser.cmd` 或 `start-debug-browser.ps1` 以调试端口启动浏览器，并且端口号与 `cdp_url` 一致。普通方式打开的 Chrome/Edge 不会监听调试端口；Chrome 136+ 还需要使用非默认的 `--user-data-dir`。
+
 **PowerShell 读取工作区中的中文文件乱码？**
 
 Windows PowerShell 5.1 的 `Get-Content` 默认按本地 ANSI 编码读取；工作区文件是 UTF-8 时使用 `Get-Content -Encoding UTF8`。
@@ -238,3 +271,4 @@ Windows PowerShell 5.1 的 `Get-Content` 默认按本地 ANSI 编码读取；工
 ## 变更记录
 
 - 2026-12-17：仓库加入 `workspace-guard` 原生插件和 `computer-control` MCP 服务，并补充简介与安装文档。
+- 2026-12-17：新增 `browser_attach`、`browser_pages` 和调试浏览器启动器，可通过 CDP 接入以远程调试端口启动的 Chrome/Edge。
