@@ -15,6 +15,7 @@ workspace-guard/package-lock.json
 # Runtime data
 computer-control/browser-profile/
 computer-control/screenshots/
+browser-takeover/screenshots/
 
 # OS / editor
 .DS_Store

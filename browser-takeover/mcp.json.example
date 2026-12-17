@@ -1,0 +1,15 @@
+{
+  "mcpServers": {
+    "browser-takeover": {
+      "command": "C:\\path\\to\\ai-in-lmstudio-s-tool\\browser-takeover\\.venv\\Scripts\\python.exe",
+      "args": [
+        "-u",
+        "C:\\path\\to\\ai-in-lmstudio-s-tool\\browser-takeover\\browser_takeover_mcp.py"
+      ],
+      "env": {
+        "PYTHONUTF8": "1",
+        "PYTHONIOENCODING": "utf-8"
+      }
+    }
+  }
+}

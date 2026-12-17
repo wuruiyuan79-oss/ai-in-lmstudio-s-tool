@@ -2,8 +2,8 @@ param(
     [ValidateSet("Chrome", "Edge")]
     [string]$Browser = "Chrome",
 
-    [ValidateRange(1, 65535)]
-    [int]$Port = 9222,
+    [ValidateRange(0, 65535)]
+    [int]$Port = 0,
 
     [string]$ProfileDir = "",
 
@@ -11,6 +11,15 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+
+if ($Port -eq 0) {
+    if ($Browser -eq "Edge") {
+        $Port = 9223
+    } else {
+        $Port = 9222
+    }
+}
+$browserKey = $Browser.ToLower()
 
 if (-not $ProfileDir) {
     $ProfileDir = Join-Path $env:LOCALAPPDATA "LMStudioMCP\debug-browser-profiles\$Browser"
@@ -27,7 +36,7 @@ try {
 }
 if ($version) {
     Write-Host "A debug browser is already listening at $endpoint ($($version.Browser))."
-    Write-Host "Use this endpoint with browser_attach, or choose another -Port/-ProfileDir."
+    Write-Host "Use browser_takeover_attach(browser=`"$browserKey`") in LM Studio, or choose another -Port/-ProfileDir."
     exit 0
 }
 
@@ -81,5 +90,5 @@ if (-not $version) {
 Write-Host ""
 Write-Host "Debug browser ready: $($version.Browser)"
 Write-Host "CDP URL: $endpoint"
-Write-Host "Open the tabs you want the model to control, then call browser_attach with this URL."
+Write-Host "Open the tabs you want the model to control, then call browser_takeover_attach(browser=`"$browserKey`") in LM Studio."
 Write-Host "This profile is separate from your normal browser profile; sign in once if needed."

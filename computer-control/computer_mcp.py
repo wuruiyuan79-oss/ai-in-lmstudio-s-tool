@@ -45,17 +45,10 @@ BROWSER_HEADLESS = os.environ.get("COMPUTER_MCP_HEADLESS", "").strip().lower() i
     "true",
     "yes",
 }
-BROWSER_CDP_URL = (
-    os.environ.get("COMPUTER_MCP_CDP_URL", "http://127.0.0.1:9222").strip()
-    or "http://127.0.0.1:9222"
-)
 _browser_lock: Optional[asyncio.Lock] = None
 _playwright = None
 _browser_context = None
 _browser_page = None
-_browser_mode: Optional[str] = None
-_cdp_browser = None
-_cdp_endpoint: Optional[str] = None
 
 POWERSHELL = (
     r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"
@@ -70,13 +63,10 @@ mcp = MCPServer(
         "Use a screenshot before acting on the desktop when visual context is needed. "
         "Coordinates are pixels from the top-left of the primary screen. "
         "Actions execute immediately; prefer small, verifiable steps. "
-        "Browser tools can launch a visible Chrome window with a dedicated profile, "
-        "or attach to an already-running Chrome/Edge started with remote debugging. "
-        "Use browser_attach to connect to an existing debug browser and browser_pages "
-        "to list its tabs. An ordinary browser not started with --remote-debugging-port "
-        "cannot be attached. Calling browser_close while attached detaches without "
-        "killing the browser. "
-        "Call browser_snapshot after navigation or actions and use the numbered "
+        "Browser tools launch and control a separate visible Chrome window with a dedicated profile; "
+        "for a browser the user already opened with remote debugging, use the separate "
+        "browser-takeover server's browser_takeover_* tools. "
+        "call browser_snapshot after navigation or actions and use the numbered "
         "element ids with browser_click / browser_fill / browser_select."
     ),
 )
@@ -578,25 +568,12 @@ def _on_new_browser_page(page) -> None:
 
 async def _reset_browser() -> None:
     global _browser_context, _browser_page, _playwright
-    global _browser_mode, _cdp_browser, _cdp_endpoint
     context = _browser_context
     pw = _playwright
-    cdp_browser = _cdp_browser
     _browser_context = None
     _browser_page = None
     _playwright = None
-    _browser_mode = None
-    _cdp_browser = None
-    _cdp_endpoint = None
-    if cdp_browser is not None:
-        # For a CDP-attached browser, close() disconnects the Playwright
-        # connection; it does not close the user's browser. Do not close the
-        # context, because that would close the user's tabs.
-        try:
-            await cdp_browser.close()
-        except Exception:  # noqa: BLE001
-            pass
-    elif context is not None:
+    if context is not None:
         try:
             await context.close()
         except Exception:  # noqa: BLE001
@@ -608,30 +585,8 @@ async def _reset_browser() -> None:
             pass
 
 
-async def _connect_cdp(endpoint: str):
-    global _playwright, _browser_context, _browser_page
-    global _browser_mode, _cdp_browser, _cdp_endpoint
-    pw = await async_playwright().start()
-    try:
-        browser = await pw.chromium.connect_over_cdp(endpoint, timeout=15_000)
-    except Exception:
-        try:
-            await pw.stop()
-        except Exception:  # noqa: BLE001
-            pass
-        raise
-    _playwright = pw
-    _cdp_browser = browser
-    _cdp_endpoint = endpoint
-    _browser_mode = "attach"
-    _browser_context = browser.contexts[0] if browser.contexts else None
-    _browser_page = None
-    return browser
-
-
 async def _launch_browser():
     global _playwright, _browser_context, _browser_page
-    global _browser_mode, _cdp_browser, _cdp_endpoint
     BROWSER_PROFILE_DIR.mkdir(parents=True, exist_ok=True)
     pw = await async_playwright().start()
     last_error = None
@@ -657,9 +612,6 @@ async def _launch_browser():
         raise RuntimeError(f"Could not launch Chrome or Edge: {last_error}")
     _playwright = pw
     _browser_context = context
-    _browser_mode = "launch"
-    _cdp_browser = None
-    _cdp_endpoint = None
     context.on("page", _on_new_browser_page)
     page = context.pages[0] if context.pages else await context.new_page()
     page.set_default_timeout(10_000)
@@ -669,7 +621,6 @@ async def _launch_browser():
 
 async def _ensure_browser_page():
     global _browser_page
-    mode = _browser_mode
     if _browser_context is not None:
         try:
             live = [page for page in _browser_context.pages if not page.is_closed()]
@@ -681,74 +632,8 @@ async def _ensure_browser_page():
             return _browser_page
         except Exception:  # noqa: BLE001
             await _reset_browser()
-            if mode == "attach":
-                raise RuntimeError(
-                    "The attached browser is no longer available. "
-                    "Call browser_attach again to reconnect."
-                )
-    if mode == "attach":
-        raise RuntimeError(
-            "No attached browser page is selected. "
-            "Call browser_attach to select a page."
-        )
     _browser_page = await _launch_browser()
     return _browser_page
-
-
-def _current_page_pairs():
-    """Return (context, page) pairs for the active controlled or attached browser."""
-    if _browser_mode == "attach" and _cdp_browser is not None:
-        pairs = []
-        try:
-            contexts = _cdp_browser.contexts
-        except Exception:  # noqa: BLE001
-            return pairs
-        for context in contexts:
-            for page in context.pages:
-                if not page.is_closed():
-                    pairs.append((context, page))
-        return pairs
-    if _browser_context is not None:
-        return [
-            (_browser_context, page)
-            for page in _browser_context.pages
-            if not page.is_closed()
-        ]
-    return []
-
-
-def _set_current_browser_page(context, page) -> None:
-    global _browser_context, _browser_page
-    _browser_context = context
-    _browser_page = page
-    try:
-        page.set_default_timeout(10_000)
-    except Exception:  # noqa: BLE001
-        pass
-
-
-def _single_line(value: str, limit: int = 300) -> str:
-    return re.sub(r"\s+", " ", str(value or "")).strip()[:limit]
-
-
-async def _describe_page(page) -> str:
-    try:
-        title = await asyncio.wait_for(page.title(), timeout=2.0)
-    except Exception:  # noqa: BLE001
-        title = ""
-    title = _single_line(title, 160) or "(no title)"
-    return f'"{title}" - {_single_line(page.url, 300)}'
-
-
-async def _format_page_list(pairs, selected_page=None, limit: int = 100) -> str:
-    lines = []
-    for index, (_, page) in enumerate(pairs):
-        if index >= limit:
-            lines.append(f"... and {len(pairs) - limit} more page(s)")
-            break
-        marker = " (selected)" if page is selected_page else ""
-        lines.append(f"[{index}] {await _describe_page(page)}{marker}")
-    return "\n".join(lines)
 
 
 def _normalize_url(url: str) -> str:
@@ -765,16 +650,6 @@ def _normalize_url(url: str) -> str:
     if parsed.scheme.lower() not in {"http", "https", "file"}:
         raise ValueError("Only http, https, file and about URLs are supported.")
     return raw
-
-
-def _normalize_cdp_url(value: str) -> str:
-    raw = (value or "").strip() or BROWSER_CDP_URL
-    if "://" not in raw:
-        raw = "http://" + raw
-    parsed = urlparse(raw)
-    if parsed.scheme.lower() not in {"http", "https"} or not parsed.netloc:
-        raise ValueError("CDP URL must be http(s), e.g. http://127.0.0.1:9222")
-    return raw.rstrip("/")
 
 
 def _playwright_key(key: str) -> str:
@@ -808,107 +683,12 @@ def _playwright_key(key: str) -> str:
 
 
 @_tool
-async def browser_pages() -> str:
-    """List open tabs in the current browser session.
-
-    For an existing browser attached with browser_attach, the indexes shown here
-    can be passed to browser_attach(cdp_url=..., page_index=N) to switch tabs.
-    For a controlled browser, the (selected) marker shows the active tab.
-    """
-    async with await _get_browser_lock():
-        if _browser_mode is None:
-            return (
-                "No browser session. Call browser_attach(...) for an existing "
-                "debug browser, or browser_open(...) to launch a controlled browser."
-            )
-        pairs = _current_page_pairs()
-        if not pairs:
-            return "No open pages in the current browser."
-        listing = await _format_page_list(pairs, selected_page=_browser_page)
-        if _browser_mode == "attach":
-            header = f"Attached browser at {_cdp_endpoint}: {len(pairs)} open page(s)."
-            footer = (
-                "Call browser_attach(cdp_url=..., page_index=N) to switch tabs, "
-                "or call browser_close to detach without closing the browser."
-            )
-        else:
-            header = f"Controlled browser: {len(pairs)} open page(s)."
-            footer = "Use browser_open(url, new_tab=True) to open another tab."
-        return f"{header}\n{listing}\n{footer}"
-
-
-@_tool
-async def browser_attach(cdp_url: str = "", page_index: int = 0) -> str:
-    """Attach to an already-running Chrome/Edge debug browser via CDP.
-
-    The browser must have been started with remote debugging enabled, for
-    example with start-debug-browser.ps1. Chrome 136+ requires a non-default
-    --user-data-dir when --remote-debugging-port is used. The default endpoint
-    is the COMPUTER_MCP_CDP_URL environment variable or http://127.0.0.1:9222.
-    page_index is a 0-based index from browser_pages. Calling browser_attach
-    again with the same endpoint and a different page_index switches tabs; if
-    already attached, omitting cdp_url reuses the current endpoint.
-    """
-    raw_url = (cdp_url or "").strip()
-    async with await _get_browser_lock():
-        try:
-            if not raw_url and _browser_mode == "attach" and _cdp_endpoint:
-                endpoint = _normalize_cdp_url(_cdp_endpoint)
-            else:
-                endpoint = _normalize_cdp_url(raw_url)
-        except Exception as exc:  # noqa: BLE001
-            return f"Error: {exc}"
-        reuse = (
-            _browser_mode == "attach"
-            and _cdp_browser is not None
-            and _cdp_endpoint == endpoint
-            and _cdp_browser.is_connected()
-        )
-        if not reuse:
-            await _reset_browser()
-            try:
-                await _connect_cdp(endpoint)
-            except Exception as exc:  # noqa: BLE001
-                await _reset_browser()
-                return (
-                    f"Error: could not connect to a remote debugging browser at {endpoint}: {exc}\n"
-                    "Start Chrome/Edge with --remote-debugging-port and a non-default "
-                    "--user-data-dir first. See computer-control/README.md."
-                )
-        pairs = _current_page_pairs()
-        if not pairs:
-            return (
-                f"Connected to {endpoint}, but the browser has no open pages. "
-                "Use browser_open(url) to open one in the attached browser."
-            )
-        if not (0 <= page_index < len(pairs)):
-            listing = await _format_page_list(
-                pairs, selected_page=_browser_page if reuse else None
-            )
-            if not reuse:
-                await _reset_browser()
-            return (
-                f"Error: page_index {page_index} is out of range; "
-                f"the browser has {len(pairs)} open page(s).\n{listing}"
-            )
-        context, page = pairs[page_index]
-        _set_current_browser_page(context, page)
-        listing = await _format_page_list(pairs, selected_page=page)
-        return (
-            f"Attached to {endpoint} ({len(pairs)} open page(s)).\n"
-            f"{listing}\n"
-            f"Selected page [{page_index}]. Call browser_snapshot to inspect it."
-        )
-
-
-@_tool
 async def browser_open(url: str, new_tab: bool = False) -> str:
-    """Open a URL in the active browser window.
+    """Open a URL in the controlled Chrome browser.
 
     Use http(s) URLs, a Windows file path, or a file:// URL. The first call
-    launches a visible Chrome window with a dedicated persistent profile unless
-    browser_attach has connected to an existing debug browser. Set new_tab=True
-    to open a new tab instead of reusing the selected tab.
+    launches a visible Chrome window with a dedicated persistent profile.
+    Set new_tab=True to open a new tab instead of reusing the current tab.
     """
     global _browser_page
     try:
@@ -1100,18 +880,10 @@ async def browser_screenshot(full_page: bool = False) -> list[Image | TextConten
 
 @_tool
 async def browser_close() -> str:
-    """Close the controlled Chrome window or detach from an attached browser.
-
-    Detaching from a CDP-attached browser leaves the browser and its tabs open.
-    """
+    """Close the controlled Chrome window and release the browser session."""
     async with await _get_browser_lock():
-        mode = _browser_mode
         await _reset_browser()
-        if mode == "attach":
-            return "Detached from browser; the browser and its tabs were left open."
-        if mode == "launch":
-            return "Controlled browser closed."
-        return "No browser session was open."
+        return "Browser closed."
 
 
 _DISABLED_TOOLS = {
