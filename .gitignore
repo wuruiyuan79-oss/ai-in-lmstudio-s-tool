@@ -1,0 +1,22 @@
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+*.log
+
+# Node / LM Studio plugin build output
+node_modules/
+.lmstudio/
+dist/
+
+# Generated lockfile may contain machine-specific absolute paths.
+workspace-guard/package-lock.json
+
+# Runtime data
+computer-control/browser-profile/
+computer-control/screenshots/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/

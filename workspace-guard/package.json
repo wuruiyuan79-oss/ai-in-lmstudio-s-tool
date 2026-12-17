@@ -1,0 +1,18 @@
+{
+  "name": "lms-plugin-workspace-guard",
+  "version": "1.0.0",
+  "description": "Workspace-restricted file and PowerShell tools with a native LM Studio configuration UI.",
+  "main": "index.js",
+  "scripts": {
+    "dev": "lms dev",
+    "push": "lms push"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "@lmstudio/sdk": "2.1.0",
+    "zod": "3.24.1"
+  },
+  "devDependencies": {
+    "@types/node": "^20.14.8"
+  }
+}
